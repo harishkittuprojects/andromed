@@ -364,19 +364,38 @@ async function uploadToCloudinary(file) {
     if (res.ok && data.secure_url) {
       return { success: true, url: data.secure_url, public_id: data.public_id };
     }
-    // Fallback if unsigned preset is pending activation
-    return new Promise((resolve) => {
-      const reader = new FileReader();
-      reader.onload = (ev) => resolve({ success: true, url: ev.target.result, isLocal: true });
-      reader.readAsDataURL(file);
-    });
+    // Fallback if unsigned preset is pending activation: compress image so localStorage & Supabase stay fast
+    return await compressImageToDataUrl(file);
   } catch (err) {
-    return new Promise((resolve) => {
-      const reader = new FileReader();
-      reader.onload = (ev) => resolve({ success: true, url: ev.target.result, isLocal: true });
-      reader.readAsDataURL(file);
-    });
+    return await compressImageToDataUrl(file);
   }
+}
+
+function compressImageToDataUrl(file, maxWidth = 1200, quality = 0.78) {
+  return new Promise((resolve) => {
+    const reader = new FileReader();
+    reader.onload = (ev) => {
+      const img = new Image();
+      img.onload = () => {
+        try {
+          const scale = img.width > maxWidth ? maxWidth / img.width : 1;
+          const canvas = document.createElement('canvas');
+          canvas.width = Math.round(img.width * scale);
+          canvas.height = Math.round(img.height * scale);
+          const ctx = canvas.getContext('2d');
+          ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+          const compressed = canvas.toDataURL('image/jpeg', quality);
+          resolve({ success: true, url: compressed, isLocal: true });
+        } catch (e) {
+          resolve({ success: true, url: ev.target.result, isLocal: true });
+        }
+      };
+      img.onerror = () => resolve({ success: true, url: ev.target.result, isLocal: true });
+      img.src = ev.target.result;
+    };
+    reader.onerror = () => resolve({ success: false });
+    reader.readAsDataURL(file);
+  });
 }
 
 // Default Site Settings (Total Header to Footer Content)
@@ -4174,10 +4193,13 @@ CREATE POLICY "Allow public update to site_settings" ON public.site_settings FOR
       const bc = new BroadcastChannel('andromeda_settings_channel');
       bc.postMessage(updated);
       bc.close();
-    } catch(e) {}
+    } catch(e) {
+      console.warn('Local storage save notice:', e);
+    }
     if (supabaseClient) {
       try {
-        await supabaseClient.from('site_settings').upsert({ id: 'main', data: updated, updated_at: new Date().toISOString() });
+        const { error } = await supabaseClient.from('site_settings').upsert({ id: 'main', data: updated, updated_at: new Date().toISOString() });
+        if (error) console.warn('Supabase gallery save error:', error);
       } catch (e) {
         console.warn('Supabase gallery save notice:', e);
       }
@@ -4224,8 +4246,12 @@ CREATE POLICY "Allow public update to site_settings" ON public.site_settings FOR
 
   // Add image by direct URL to Gallery
   const handleAddGalleryUrl = async () => {
-    const url = galleryUrlInput.trim();
-    if (!url) return;
+    const raw = galleryUrlInput.trim();
+    if (!raw) {
+      showToast('Please enter an image URL first.');
+      return;
+    }
+    const url = /^https?:\/\//i.test(raw) || raw.startsWith('/') || raw.startsWith('data:') ? raw : `https://${raw}`;
     const newItem = {
       id: `gal_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
       url,
@@ -5391,6 +5417,7 @@ CREATE POLICY "Allow public update to site_settings" ON public.site_settings FOR
                     type="url"
                     value={galleryUrlInput}
                     onChange={(e) => setGalleryUrlInput(e.target.value)}
+                    onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); handleAddGalleryUrl(); } }}
                     placeholder="https://example.com/photo.jpg"
                     className="flex-1 px-3.5 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-xs sm:text-sm font-semibold focus:outline-none focus:border-blue-600"
                   />
