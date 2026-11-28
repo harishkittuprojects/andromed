@@ -5889,7 +5889,7 @@ function getRouteFromLocation() {
     if (rawHash === 'admin' || rawPath === 'admin' || rawHash.startsWith('admin') || rawPath.startsWith('admin')) {
       return 'admin';
     }
-    const known = ['home', 'services', 'about', 'partner', 'dsa', 'bankers', 'charges', 'contact'];
+    const known = ['home', 'services', 'about', 'partner', 'dsa', 'bankers', 'charges', 'gallery', 'contact'];
     if (known.includes(rawHash)) return rawHash;
     if (known.includes(rawPath)) return rawPath;
     return 'home';
@@ -6333,20 +6333,12 @@ function App() {
             >
               Charges
             </button>
-            {(siteSettings?.galleryImages || []).length > 0 && (
-              <button
-                onClick={() => {
-                  setCurrentView('home');
-                  setTimeout(() => {
-                    const el = document.getElementById('branch-gallery');
-                    if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
-                  }, 100);
-                }}
-                className="px-3 py-1.5 rounded-xl transition-all hover:text-[#0B4DA2] hover:bg-slate-50"
-              >
-                🖼️ Gallery
-              </button>
-            )}
+            <button
+              onClick={() => { setCurrentView('gallery'); window.scrollTo({ top: 0, behavior: 'smooth' }); }}
+              className={`px-3 py-1.5 rounded-xl transition-all ${currentView === 'gallery' ? 'text-[#0B4DA2] bg-blue-50 font-black' : 'hover:text-[#0B4DA2] hover:bg-slate-50'}`}
+            >
+              🖼️ Gallery
+            </button>
             <button 
               onClick={() => { setCurrentView('contact'); window.scrollTo({ top: 0, behavior: 'smooth' }); }}
               className={`px-3 py-1.5 rounded-xl transition-all ${currentView === 'contact' ? 'text-[#0B4DA2] bg-blue-50 font-black' : 'hover:text-[#0B4DA2] hover:bg-slate-50'}`}
@@ -6385,21 +6377,7 @@ function App() {
             <button onClick={() => { setCurrentView('dsa'); setMenuOpen(false); window.scrollTo({ top: 0, behavior: 'smooth' }); }} className="block w-full text-left py-2 text-[#0B4DA2] font-black text-base">⭐ DSA Corner</button>
             <button onClick={() => { setCurrentView('bankers'); setMenuOpen(false); window.scrollTo({ top: 0, behavior: 'smooth' }); }} className="block w-full text-left py-2 text-red-600 font-black text-base">💼 For Bankers</button>
             <button onClick={() => { setCurrentView('charges'); setMenuOpen(false); window.scrollTo({ top: 0, behavior: 'smooth' }); }} className="block w-full text-left py-2 text-[#0B4DA2] font-black text-base">💰 Our Charges (For 1 Lakh)</button>
-            {(siteSettings?.galleryImages || []).length > 0 && (
-              <button
-                onClick={() => {
-                  setCurrentView('home');
-                  setMenuOpen(false);
-                  setTimeout(() => {
-                    const el = document.getElementById('branch-gallery');
-                    if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
-                  }, 100);
-                }}
-                className="block w-full text-left py-2 text-[#0B4DA2] font-black text-base"
-              >
-                🖼️ Branch Gallery
-              </button>
-            )}
+            <button onClick={() => { setCurrentView('gallery'); setMenuOpen(false); window.scrollTo({ top: 0, behavior: 'smooth' }); }} className="block w-full text-left py-2 text-[#0B4DA2] font-black text-base">🖼️ Gallery</button>
             <button onClick={() => { setCurrentView('contact'); setMenuOpen(false); window.scrollTo({ top: 0, behavior: 'smooth' }); }} className="block w-full text-left py-2 text-[#0B4DA2] font-black text-base">📞 Contact Details</button>
           </div>
         )}
@@ -6472,6 +6450,94 @@ function App() {
             onGoToPartner={() => { setCurrentView('partner'); window.scrollTo({ top: 0, behavior: 'smooth' }); }}
             onOpenApply={openApply}
           />
+        )}
+
+        {currentView === 'gallery' && (
+          <div className="w-full px-4 sm:px-8 lg:px-12 xl:px-16 py-8 space-y-6">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <span className="text-xs font-black text-[#0B4DA2] bg-blue-50 px-3.5 py-1 rounded-full uppercase tracking-wider">
+                  Photo Gallery
+                </span>
+                <h2 className="text-2xl sm:text-3xl font-black text-slate-900 brand-font mt-2">
+                  Our Branch Gallery
+                </h2>
+                <p className="text-xs sm:text-sm text-slate-600 font-medium mt-1">
+                  Moments, events, and highlights from Andromeda {siteSettings.branchName || 'Nalgonda'} Branch.
+                </p>
+              </div>
+              <button
+                onClick={() => { setCurrentView('home'); window.scrollTo({ top: 0, behavior: 'smooth' }); }}
+                className="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold text-xs sm:text-sm transition-all"
+              >
+                ← Back to Home
+              </button>
+            </div>
+
+            {(siteSettings?.galleryImages || []).length === 0 ? (
+              <div className="text-center py-16 px-4 border-2 border-dashed border-slate-200 rounded-3xl bg-slate-50">
+                <div className="text-4xl mb-3">🖼️</div>
+                <h3 className="text-lg font-black text-slate-800">No Gallery Photos Yet</h3>
+                <p className="text-xs sm:text-sm text-slate-500 mt-1 max-w-md mx-auto">
+                  Photos uploaded from the Admin Gallery Manager will appear here automatically.
+                </p>
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
+                {(siteSettings.galleryImages || []).map((img) => (
+                  <div
+                    key={img.id}
+                    onClick={() => setLightboxImage(img)}
+                    className="bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-sm hover:shadow-xl transition-all group cursor-pointer"
+                  >
+                    <div className="h-56 bg-slate-100 overflow-hidden">
+                      <img
+                        src={img.url}
+                        alt={img.caption || 'Andromeda Gallery'}
+                        className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
+                      />
+                    </div>
+                    {img.caption && (
+                      <div className="px-4 py-3 text-xs sm:text-sm font-bold text-slate-800 border-t border-slate-100">
+                        {img.caption}
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Gallery Lightbox Modal */}
+        {lightboxImage && (
+          <div
+            onClick={() => setLightboxImage(null)}
+            className="fixed inset-0 z-50 bg-slate-950/85 backdrop-blur-xs flex items-center justify-center p-4"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="relative max-w-3xl w-full bg-white rounded-3xl overflow-hidden shadow-2xl border border-slate-200"
+            >
+              <button
+                onClick={() => setLightboxImage(null)}
+                className="absolute top-3 right-3 z-10 w-9 h-9 rounded-full bg-slate-900/80 hover:bg-slate-900 text-white font-black text-sm flex items-center justify-center shadow-lg"
+                aria-label="Close preview"
+              >
+                ✕
+              </button>
+              <img
+                src={lightboxImage.url}
+                alt={lightboxImage.caption || 'Gallery Preview'}
+                className="w-full max-h-[75vh] object-contain bg-slate-950"
+              />
+              {lightboxImage.caption && (
+                <div className="px-5 py-3 text-sm font-bold text-slate-800 bg-white border-t border-slate-100">
+                  {lightboxImage.caption}
+                </div>
+              )}
+            </div>
+          </div>
         )}
 
         {currentView === 'home' && (
@@ -7284,37 +7350,6 @@ function App() {
                       )}
                     </div>
                   ))}
-                </div>
-              </div>
-            )}
-
-            {/* Gallery Lightbox Modal */}
-            {lightboxImage && (
-              <div
-                onClick={() => setLightboxImage(null)}
-                className="fixed inset-0 z-50 bg-slate-950/85 backdrop-blur-xs flex items-center justify-center p-4"
-              >
-                <div
-                  onClick={(e) => e.stopPropagation()}
-                  className="relative max-w-3xl w-full bg-white rounded-3xl overflow-hidden shadow-2xl border border-slate-200"
-                >
-                  <button
-                    onClick={() => setLightboxImage(null)}
-                    className="absolute top-3 right-3 z-10 w-9 h-9 rounded-full bg-slate-900/80 hover:bg-slate-900 text-white font-black text-sm flex items-center justify-center shadow-lg"
-                    aria-label="Close preview"
-                  >
-                    ✕
-                  </button>
-                  <img
-                    src={lightboxImage.url}
-                    alt={lightboxImage.caption || 'Gallery Preview'}
-                    className="w-full max-h-[75vh] object-contain bg-slate-950"
-                  />
-                  {lightboxImage.caption && (
-                    <div className="px-5 py-3 text-sm font-bold text-slate-800 bg-white border-t border-slate-100">
-                      {lightboxImage.caption}
-                    </div>
-                  )}
                 </div>
               </div>
             )}
