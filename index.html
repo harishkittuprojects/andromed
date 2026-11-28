@@ -436,7 +436,10 @@ const DEFAULT_SITE_SETTINGS = {
   heroFemaleImg: 'hero_female.png',
   headerLogoImg: 'header_logo.png',
   footerLogoImg: 'logo.png',
-  doorstepBannerImg: 'doorstep_service.png'
+  doorstepBannerImg: 'doorstep_service.png',
+
+  // 8. Gallery Images
+  galleryImages: []
 };
 
 // Default Loan Categories & Rates
@@ -3729,6 +3732,9 @@ function AdminPanel({ siteSettings, onUpdateSiteSettings, loanRates, onUpdateLoa
   const [chargesList, setChargesList] = useState(payoutCharges || DEFAULT_CHARGES);
   const [bankersList, setBankersList] = useState(bankersCharges || DEFAULT_BANKERS_CHARGES);
   const [newPhrase, setNewPhrase] = useState('');
+  const [galleryCaption, setGalleryCaption] = useState('');
+  const [galleryUrlInput, setGalleryUrlInput] = useState('');
+  const [galleryUploading, setGalleryUploading] = useState(false);
 
   // Keep Admin forms synchronized whenever props update from Supabase or storage
   useEffect(() => {
@@ -4158,6 +4164,97 @@ CREATE POLICY "Allow public update to site_settings" ON public.site_settings FOR
     setNewPhrase('');
   };
 
+  // Persist siteSettings immediately (local + BroadcastChannel + Supabase)
+  const persistSiteSettingsNow = async (updated) => {
+    setCmsForm(updated);
+    if (onUpdateSiteSettings) onUpdateSiteSettings(updated);
+    try {
+      localStorage.setItem('andromeda_site_settings', JSON.stringify(updated));
+      window.dispatchEvent(new CustomEvent('andromeda_settings_updated', { detail: updated }));
+      const bc = new BroadcastChannel('andromeda_settings_channel');
+      bc.postMessage(updated);
+      bc.close();
+    } catch(e) {}
+    if (supabaseClient) {
+      try {
+        await supabaseClient.from('site_settings').upsert({ id: 'main', data: updated, updated_at: new Date().toISOString() });
+      } catch (e) {
+        console.warn('Supabase gallery save notice:', e);
+      }
+    }
+  };
+
+  // Upload one or more images to Gallery
+  const handleGalleryUpload = async (e) => {
+    const files = Array.from(e.target.files || []);
+    if (files.length === 0) return;
+    setGalleryUploading(true);
+    setUploadStatus(`Uploading ${files.length} image(s) to Gallery...`);
+    try {
+      const uploadedItems = [];
+      for (const file of files) {
+        const res = await uploadToCloudinary(file);
+        if (res.success && res.url) {
+          const cleanName = file.name.replace(/\.[^/.]+$/, '').replace(/[-_]+/g, ' ');
+          uploadedItems.push({
+            id: `gal_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+            url: res.url,
+            caption: galleryCaption.trim() || cleanName || 'Andromeda Branch Photo',
+            source: res.isLocal ? 'local' : 'cloudinary',
+            addedAt: new Date().toISOString()
+          });
+        }
+      }
+      if (uploadedItems.length > 0) {
+        const nextGallery = [...uploadedItems, ...(cmsForm.galleryImages || [])];
+        await persistSiteSettingsNow({ ...cmsForm, galleryImages: nextGallery });
+        setGalleryCaption('');
+        showToast(`${uploadedItems.length} image(s) added to Gallery!`);
+      } else {
+        showToast('Failed to upload image(s).');
+      }
+    } catch (err) {
+      showToast('Gallery upload error: ' + err.message);
+    } finally {
+      e.target.value = '';
+      setGalleryUploading(false);
+      setUploadStatus('');
+    }
+  };
+
+  // Add image by direct URL to Gallery
+  const handleAddGalleryUrl = async () => {
+    const url = galleryUrlInput.trim();
+    if (!url) return;
+    const newItem = {
+      id: `gal_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+      url,
+      caption: galleryCaption.trim() || 'Andromeda Branch Photo',
+      source: 'url',
+      addedAt: new Date().toISOString()
+    };
+    const nextGallery = [newItem, ...(cmsForm.galleryImages || [])];
+    await persistSiteSettingsNow({ ...cmsForm, galleryImages: nextGallery });
+    setGalleryUrlInput('');
+    setGalleryCaption('');
+    showToast('Image URL added to Gallery!');
+  };
+
+  // Delete single image from Gallery
+  const handleDeleteGalleryImage = async (id) => {
+    const nextGallery = (cmsForm.galleryImages || []).filter(item => item.id !== id);
+    await persistSiteSettingsNow({ ...cmsForm, galleryImages: nextGallery });
+    showToast('Image deleted from Gallery.');
+  };
+
+  // Update caption for a Gallery image
+  const handleUpdateGalleryCaption = (id, caption) => {
+    const nextGallery = (cmsForm.galleryImages || []).map(item =>
+      item.id === id ? { ...item, caption } : item
+    );
+    updateCmsField('galleryImages', nextGallery);
+  };
+
   // Remove typewriter phrase
   const handleRemovePhrase = (index) => {
     const updated = (cmsForm.typewriterWords || []).filter((_, idx) => idx !== index);
@@ -4522,7 +4619,8 @@ CREATE POLICY "Allow public update to site_settings" ON public.site_settings FOR
           {[
             { id: 'overview', icon: '📊', label: 'Dashboard Overview', desc: 'CMS & Site Status' },
             { id: 'content', icon: '✏️', label: 'Website Content CMS', desc: 'Phone, Text, Offers' },
-            { id: 'rates', icon: '💳', label: 'Loan Slabs & Tenures', desc: 'Limits & Tenures' }
+            { id: 'rates', icon: '💳', label: 'Loan Slabs & Tenures', desc: 'Limits & Tenures' },
+            { id: 'gallery', icon: '🖼️', label: 'Gallery Manager', desc: 'Add & Delete Images', badge: (cmsForm.galleryImages || []).length }
           ].map(tab => {
             const isActive = activeTab === tab.id;
             return (
@@ -4612,6 +4710,7 @@ CREATE POLICY "Allow public update to site_settings" ON public.site_settings FOR
                 {activeTab === 'overview' && 'Dashboard Overview & Site Management'}
                 {activeTab === 'content' && 'Live Website Content CMS'}
                 {activeTab === 'rates' && 'Loan Rates & Limits Manager'}
+                {activeTab === 'gallery' && 'Branch Photo Gallery Manager'}
               </h2>
             </div>
           </div>
@@ -5222,6 +5321,155 @@ CREATE POLICY "Allow public update to site_settings" ON public.site_settings FOR
               >
                 ↺ Reset to Default Images
               </button>
+            </div>
+          </div>
+        )}
+
+        {/* =================================================================== */}
+        {/* TAB 4B: GALLERY MANAGER (ADD & DELETE IMAGES) */}
+        {/* =================================================================== */}
+        {activeTab === 'gallery' && (
+          <div className="space-y-6">
+            {/* Add Images Card */}
+            <div className="bg-white p-5 sm:p-6 rounded-3xl border border-slate-200 shadow-sm space-y-5">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
+                <div>
+                  <span className="text-[10px] font-black uppercase tracking-wider text-[#0B4DA2] bg-blue-50 px-2.5 py-0.5 rounded-full">
+                    Live Photo Gallery
+                  </span>
+                  <h3 className="text-base sm:text-lg font-black text-slate-900 brand-font mt-1">
+                    Add &amp; Manage Gallery Images
+                  </h3>
+                  <p className="text-xs text-slate-500 font-medium">
+                    Upload photos from your device (Cloudinary) or paste an image URL. Changes sync live to the website.
+                  </p>
+                </div>
+                <span className="px-3 py-1 rounded-full bg-slate-100 text-slate-700 text-xs font-black">
+                  {(cmsForm.galleryImages || []).length} Image{(cmsForm.galleryImages || []).length === 1 ? '' : 's'}
+                </span>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-xs font-black text-slate-700 uppercase mb-1">
+                    Image Caption / Title (Optional)
+                  </label>
+                  <input
+                    type="text"
+                    value={galleryCaption}
+                    onChange={(e) => setGalleryCaption(e.target.value)}
+                    placeholder="e.g., Nalgonda Branch Office, Team Event"
+                    className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-xs sm:text-sm font-semibold focus:outline-none focus:border-blue-600"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-black text-slate-700 uppercase mb-1">
+                    Upload Image(s) from Device
+                  </label>
+                  <label className={`flex items-center justify-center gap-2 w-full py-2.5 px-4 rounded-xl font-black text-xs sm:text-sm text-white shadow-sm transition-all cursor-pointer ${galleryUploading ? 'bg-slate-400 cursor-not-allowed' : 'bg-[#0B4DA2] hover:bg-[#083a7c]'}`}>
+                    <span>{galleryUploading ? '⏳ Uploading...' : '📁 Choose & Upload Images'}</span>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      multiple
+                      disabled={galleryUploading}
+                      className="hidden"
+                      onChange={handleGalleryUpload}
+                    />
+                  </label>
+                </div>
+              </div>
+
+              {/* Add by URL */}
+              <div className="pt-2 border-t border-slate-100">
+                <label className="block text-xs font-black text-slate-700 uppercase mb-1">
+                  Or Add Image by URL
+                </label>
+                <div className="flex flex-col sm:flex-row gap-2">
+                  <input
+                    type="url"
+                    value={galleryUrlInput}
+                    onChange={(e) => setGalleryUrlInput(e.target.value)}
+                    placeholder="https://example.com/photo.jpg"
+                    className="flex-1 px-3.5 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-xs sm:text-sm font-semibold focus:outline-none focus:border-blue-600"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleAddGalleryUrl}
+                    className="px-5 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white font-black text-xs sm:text-sm rounded-xl shadow-sm transition-all"
+                  >
+                    + Add Image URL
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            {/* Gallery Grid with Delete Option */}
+            <div className="bg-white p-5 sm:p-6 rounded-3xl border border-slate-200 shadow-sm space-y-4">
+              <div className="flex items-center justify-between">
+                <h4 className="text-sm sm:text-base font-black text-slate-900">
+                  Uploaded Gallery Images
+                </h4>
+                {(cmsForm.galleryImages || []).length > 0 && (
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await persistSiteSettingsNow({ ...cmsForm, galleryImages: [] });
+                      showToast('All gallery images deleted.');
+                    }}
+                    className="px-3 py-1.5 rounded-xl bg-red-50 hover:bg-red-100 text-red-600 font-bold text-xs transition-all"
+                  >
+                    🗑️ Delete All
+                  </button>
+                )}
+              </div>
+
+              {(cmsForm.galleryImages || []).length === 0 ? (
+                <div className="text-center py-12 px-4 border-2 border-dashed border-slate-200 rounded-2xl bg-slate-50/60">
+                  <div className="text-3xl mb-2">🖼️</div>
+                  <div className="text-sm font-black text-slate-700">No gallery images yet</div>
+                  <p className="text-xs text-slate-500 mt-1">
+                    Upload images above or add an image URL to display them in your website gallery.
+                  </p>
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                  {(cmsForm.galleryImages || []).map((item) => (
+                    <div
+                      key={item.id}
+                      className="border border-slate-200 rounded-2xl overflow-hidden bg-slate-50/50 flex flex-col justify-between shadow-xs hover:shadow-md transition-all"
+                    >
+                      <div className="relative h-44 bg-slate-100 overflow-hidden">
+                        <img
+                          src={item.url}
+                          alt={item.caption || 'Gallery Image'}
+                          className="w-full h-full object-cover"
+                        />
+                        <span className="absolute top-2 left-2 px-2 py-0.5 rounded-full bg-slate-900/75 text-white text-[10px] font-bold uppercase">
+                          {item.source || 'image'}
+                        </span>
+                      </div>
+                      <div className="p-3 space-y-2.5 bg-white">
+                        <input
+                          type="text"
+                          value={item.caption || ''}
+                          onChange={(e) => handleUpdateGalleryCaption(item.id, e.target.value)}
+                          placeholder="Image caption..."
+                          className="w-full px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs font-semibold text-slate-800 focus:outline-none focus:border-blue-600"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteGalleryImage(item.id)}
+                          className="w-full py-2 bg-red-50 hover:bg-red-600 text-red-600 hover:text-white font-black text-xs rounded-xl border border-red-200 hover:border-red-600 transition-all flex items-center justify-center gap-1.5"
+                        >
+                          <span>🗑️ Delete Image</span>
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
           </div>
         )}
@@ -6942,6 +7190,45 @@ function App() {
                 </div>
               </div>
             </div>
+
+            {/* Dynamic Branch Photo Gallery */}
+            {(siteSettings?.galleryImages || []).length > 0 && (
+              <div className="space-y-4 pt-2">
+                <div className="text-center space-y-1">
+                  <span className="text-xs font-black text-[#0B4DA2] bg-blue-50 px-3.5 py-1 rounded-full uppercase tracking-wider">
+                    Photo Gallery
+                  </span>
+                  <h4 className="text-xl sm:text-2xl font-black text-slate-900 brand-font mt-1">
+                    Our Branch Gallery
+                  </h4>
+                  <p className="text-xs sm:text-sm text-slate-600 font-medium">
+                    Moments, events, and highlights from Andromeda Nalgonda Branch.
+                  </p>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                  {(siteSettings.galleryImages || []).map((img) => (
+                    <div
+                      key={img.id}
+                      className="bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-sm hover:shadow-lg transition-all group"
+                    >
+                      <div className="h-52 bg-slate-100 overflow-hidden">
+                        <img
+                          src={img.url}
+                          alt={img.caption || 'Andromeda Gallery'}
+                          className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
+                        />
+                      </div>
+                      {img.caption && (
+                        <div className="px-4 py-2.5 text-xs sm:text-sm font-bold text-slate-800 border-t border-slate-100">
+                          {img.caption}
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
 
             {/* Get Started CTA */}
             <div className="bg-gradient-to-r from-[#D32F2F] to-[#B71C1C] text-white rounded-2xl p-5 text-center space-y-2 shadow-lg">
