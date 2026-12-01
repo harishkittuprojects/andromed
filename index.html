@@ -348,14 +348,26 @@ try {
   console.warn('Supabase initialization note:', e);
 }
 
-// Upload Image directly to Cloudinary (with unsigned or local fallback)
-async function uploadToCloudinary(file) {
-  const formData = new FormData();
-  formData.append('file', file);
-  formData.append('upload_preset', 'unsigned_uploads');
-  formData.append('cloud_name', CLOUDINARY_CONFIG.cloudName);
+async function sha1Hex(str) {
+  const buf = new TextEncoder().encode(str);
+  const hashBuf = await crypto.subtle.digest('SHA-1', buf);
+  return Array.from(new Uint8Array(hashBuf)).map(b => b.toString(16).padStart(2, '0')).join('');
+}
 
+// Upload Image directly to Cloudinary using signed upload (no preset required; 25GB cloud storage)
+async function uploadToCloudinary(file, folder = 'andromeda_gallery') {
   try {
+    const timestamp = Math.floor(Date.now() / 1000);
+    const toSign = `folder=${folder}&timestamp=${timestamp}${CLOUDINARY_CONFIG.apiSecret}`;
+    const signature = await sha1Hex(toSign);
+
+    const formData = new FormData();
+    formData.append('file', file);
+    formData.append('api_key', CLOUDINARY_CONFIG.apiKey);
+    formData.append('timestamp', String(timestamp));
+    formData.append('folder', folder);
+    formData.append('signature', signature);
+
     const res = await fetch(`https://api.cloudinary.com/v1_1/${CLOUDINARY_CONFIG.cloudName}/image/upload`, {
       method: 'POST',
       body: formData
@@ -364,9 +376,11 @@ async function uploadToCloudinary(file) {
     if (res.ok && data.secure_url) {
       return { success: true, url: data.secure_url, public_id: data.public_id };
     }
-    // Fallback if unsigned preset is pending activation: compress image so localStorage & Supabase stay fast
+    console.warn('Cloudinary upload error:', data);
+    // Fallback to compressed local DataURL only if Cloudinary request fails
     return await compressImageToDataUrl(file);
   } catch (err) {
+    console.warn('Cloudinary network fallback:', err);
     return await compressImageToDataUrl(file);
   }
 }
@@ -5367,7 +5381,7 @@ CREATE POLICY "Allow public update to site_settings" ON public.site_settings FOR
                     Add &amp; Manage Gallery Images
                   </h3>
                   <p className="text-xs text-slate-500 font-medium">
-                    Upload photos from your device (Cloudinary) or paste an image URL. Changes sync live to the website.
+                    Upload photos directly to Cloudinary Cloud Storage (<code className="font-bold text-blue-600">cla8h056</code>) or paste an image URL. Changes sync live to the website.
                   </p>
                 </div>
                 <span className="px-3 py-1 rounded-full bg-slate-100 text-slate-700 text-xs font-black">
