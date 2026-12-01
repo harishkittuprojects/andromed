@@ -354,7 +354,14 @@ async function sha1Hex(str) {
   return Array.from(new Uint8Array(hashBuf)).map(b => b.toString(16).padStart(2, '0')).join('');
 }
 
-// Upload Image directly to Cloudinary using signed upload (no preset required; 25GB cloud storage)
+function isVideoItem(item) {
+  if (!item) return false;
+  if (item.mediaType === 'video') return true;
+  const u = (item.url || '').toLowerCase();
+  return /\.(mp4|webm|ogg|mov|m4v)(\?|$)/i.test(u) || u.includes('/video/upload/');
+}
+
+// Upload Photo or Video directly to Cloudinary using signed upload (no preset required; 25GB cloud storage)
 async function uploadToCloudinary(file, folder = 'andromeda_gallery') {
   try {
     const timestamp = Math.floor(Date.now() / 1000);
@@ -368,19 +375,30 @@ async function uploadToCloudinary(file, folder = 'andromeda_gallery') {
     formData.append('folder', folder);
     formData.append('signature', signature);
 
-    const res = await fetch(`https://api.cloudinary.com/v1_1/${CLOUDINARY_CONFIG.cloudName}/image/upload`, {
+    const res = await fetch(`https://api.cloudinary.com/v1_1/${CLOUDINARY_CONFIG.cloudName}/auto/upload`, {
       method: 'POST',
       body: formData
     });
     const data = await res.json();
     if (res.ok && data.secure_url) {
-      return { success: true, url: data.secure_url, public_id: data.public_id };
+      return {
+        success: true,
+        url: data.secure_url,
+        public_id: data.public_id,
+        resource_type: data.resource_type || (file.type && file.type.startsWith('video/') ? 'video' : 'image')
+      };
     }
     console.warn('Cloudinary upload error:', data);
-    // Fallback to compressed local DataURL only if Cloudinary request fails
+    if (file.type && file.type.startsWith('video/')) {
+      return { success: false, error: (data && data.error && data.error.message) || 'Video upload failed.' };
+    }
+    // Fallback to compressed local DataURL only for images if Cloudinary request fails
     return await compressImageToDataUrl(file);
   } catch (err) {
     console.warn('Cloudinary network fallback:', err);
+    if (file.type && file.type.startsWith('video/')) {
+      return { success: false, error: 'Video upload requires an internet connection.' };
+    }
     return await compressImageToDataUrl(file);
   }
 }
@@ -4220,22 +4238,24 @@ CREATE POLICY "Allow public update to site_settings" ON public.site_settings FOR
     }
   };
 
-  // Upload one or more images to Gallery
+  // Upload one or more photos/videos to Gallery
   const handleGalleryUpload = async (e) => {
     const files = Array.from(e.target.files || []);
     if (files.length === 0) return;
     setGalleryUploading(true);
-    setUploadStatus(`Uploading ${files.length} image(s) to Gallery...`);
+    setUploadStatus(`Uploading ${files.length} file(s) to Cloudinary...`);
     try {
       const uploadedItems = [];
       for (const file of files) {
         const res = await uploadToCloudinary(file);
         if (res.success && res.url) {
           const cleanName = file.name.replace(/\.[^/.]+$/, '').replace(/[-_]+/g, ' ');
+          const mediaType = res.resource_type === 'video' || (file.type && file.type.startsWith('video/')) ? 'video' : 'image';
           uploadedItems.push({
             id: `gal_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
             url: res.url,
-            caption: galleryCaption.trim() || cleanName || 'Andromeda Branch Photo',
+            mediaType,
+            caption: galleryCaption.trim() || cleanName || (mediaType === 'video' ? 'Andromeda Branch Video' : 'Andromeda Branch Photo'),
             source: res.isLocal ? 'local' : 'cloudinary',
             addedAt: new Date().toISOString()
           });
@@ -4245,9 +4265,9 @@ CREATE POLICY "Allow public update to site_settings" ON public.site_settings FOR
         const nextGallery = [...uploadedItems, ...(cmsForm.galleryImages || [])];
         await persistSiteSettingsNow({ ...cmsForm, galleryImages: nextGallery });
         setGalleryCaption('');
-        showToast(`${uploadedItems.length} image(s) added to Gallery!`);
+        showToast(`${uploadedItems.length} item(s) added to Gallery!`);
       } else {
-        showToast('Failed to upload image(s).');
+        showToast('Failed to upload file(s).');
       }
     } catch (err) {
       showToast('Gallery upload error: ' + err.message);
@@ -4258,18 +4278,20 @@ CREATE POLICY "Allow public update to site_settings" ON public.site_settings FOR
     }
   };
 
-  // Add image by direct URL to Gallery
+  // Add photo or video by direct URL to Gallery
   const handleAddGalleryUrl = async () => {
     const raw = galleryUrlInput.trim();
     if (!raw) {
-      showToast('Please enter an image URL first.');
+      showToast('Please enter a photo or video URL first.');
       return;
     }
     const url = /^https?:\/\//i.test(raw) || raw.startsWith('/') || raw.startsWith('data:') ? raw : `https://${raw}`;
+    const mediaType = isVideoItem({ url }) ? 'video' : 'image';
     const newItem = {
       id: `gal_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
       url,
-      caption: galleryCaption.trim() || 'Andromeda Branch Photo',
+      mediaType,
+      caption: galleryCaption.trim() || (mediaType === 'video' ? 'Andromeda Branch Video' : 'Andromeda Branch Photo'),
       source: 'url',
       addedAt: new Date().toISOString()
     };
@@ -4277,7 +4299,7 @@ CREATE POLICY "Allow public update to site_settings" ON public.site_settings FOR
     await persistSiteSettingsNow({ ...cmsForm, galleryImages: nextGallery });
     setGalleryUrlInput('');
     setGalleryCaption('');
-    showToast('Image URL added to Gallery!');
+    showToast(`${mediaType === 'video' ? 'Video' : 'Image'} URL added to Gallery!`);
   };
 
   // Delete single image from Gallery
@@ -5378,21 +5400,21 @@ CREATE POLICY "Allow public update to site_settings" ON public.site_settings FOR
                     Live Photo Gallery
                   </span>
                   <h3 className="text-base sm:text-lg font-black text-slate-900 brand-font mt-1">
-                    Add &amp; Manage Gallery Images
+                    Add &amp; Manage Gallery Photos &amp; Videos
                   </h3>
                   <p className="text-xs text-slate-500 font-medium">
-                    Upload photos directly to Cloudinary Cloud Storage (<code className="font-bold text-blue-600">cla8h056</code>) or paste an image URL. Changes sync live to the website.
+                    Upload photos or videos directly to Cloudinary Cloud Storage (<code className="font-bold text-blue-600">cla8h056</code>) or paste a media URL. Changes sync live to the website.
                   </p>
                 </div>
                 <span className="px-3 py-1 rounded-full bg-slate-100 text-slate-700 text-xs font-black">
-                  {(cmsForm.galleryImages || []).length} Image{(cmsForm.galleryImages || []).length === 1 ? '' : 's'}
+                  {(cmsForm.galleryImages || []).length} Item{(cmsForm.galleryImages || []).length === 1 ? '' : 's'}
                 </span>
               </div>
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div>
                   <label className="block text-xs font-black text-slate-700 uppercase mb-1">
-                    Image Caption / Title (Optional)
+                    Caption / Title (Optional)
                   </label>
                   <input
                     type="text"
@@ -5405,13 +5427,13 @@ CREATE POLICY "Allow public update to site_settings" ON public.site_settings FOR
 
                 <div>
                   <label className="block text-xs font-black text-slate-700 uppercase mb-1">
-                    Upload Image(s) from Device
+                    Upload Photo(s) or Video(s) from Device
                   </label>
                   <label className={`flex items-center justify-center gap-2 w-full py-2.5 px-4 rounded-xl font-black text-xs sm:text-sm text-white shadow-sm transition-all cursor-pointer ${galleryUploading ? 'bg-slate-400 cursor-not-allowed' : 'bg-[#0B4DA2] hover:bg-[#083a7c]'}`}>
-                    <span>{galleryUploading ? '⏳ Uploading...' : '📁 Choose & Upload Images'}</span>
+                    <span>{galleryUploading ? '⏳ Uploading...' : '📁 Choose & Upload Photos / Videos'}</span>
                     <input
                       type="file"
-                      accept="image/*"
+                      accept="image/*,video/*"
                       multiple
                       disabled={galleryUploading}
                       className="hidden"
@@ -5424,7 +5446,7 @@ CREATE POLICY "Allow public update to site_settings" ON public.site_settings FOR
               {/* Add by URL */}
               <div className="pt-2 border-t border-slate-100">
                 <label className="block text-xs font-black text-slate-700 uppercase mb-1">
-                  Or Add Image by URL
+                  Or Add Photo / Video by URL
                 </label>
                 <div className="flex flex-col sm:flex-row gap-2">
                   <input
@@ -5432,7 +5454,7 @@ CREATE POLICY "Allow public update to site_settings" ON public.site_settings FOR
                     value={galleryUrlInput}
                     onChange={(e) => setGalleryUrlInput(e.target.value)}
                     onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); handleAddGalleryUrl(); } }}
-                    placeholder="https://example.com/photo.jpg"
+                    placeholder="https://example.com/photo.jpg or video.mp4"
                     className="flex-1 px-3.5 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-xs sm:text-sm font-semibold focus:outline-none focus:border-blue-600"
                   />
                   <button
@@ -5440,7 +5462,7 @@ CREATE POLICY "Allow public update to site_settings" ON public.site_settings FOR
                     onClick={handleAddGalleryUrl}
                     className="px-5 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white font-black text-xs sm:text-sm rounded-xl shadow-sm transition-all"
                   >
-                    + Add Image URL
+                    + Add Media URL
                   </button>
                 </div>
               </div>
@@ -5450,7 +5472,7 @@ CREATE POLICY "Allow public update to site_settings" ON public.site_settings FOR
             <div className="bg-white p-5 sm:p-6 rounded-3xl border border-slate-200 shadow-sm space-y-4">
               <div className="flex items-center justify-between">
                 <h4 className="text-sm sm:text-base font-black text-slate-900">
-                  Uploaded Gallery Images
+                  Uploaded Gallery Photos &amp; Videos
                 </h4>
                 {(cmsForm.galleryImages || []).length > 0 && (
                   <button
@@ -5482,13 +5504,22 @@ CREATE POLICY "Allow public update to site_settings" ON public.site_settings FOR
                       className="border border-slate-200 rounded-2xl overflow-hidden bg-slate-50/50 flex flex-col justify-between shadow-xs hover:shadow-md transition-all"
                     >
                       <div className="relative h-44 bg-slate-100 overflow-hidden">
-                        <img
-                          src={item.url}
-                          alt={item.caption || 'Gallery Image'}
-                          className="w-full h-full object-cover"
-                        />
+                        {isVideoItem(item) ? (
+                          <video
+                            src={item.url}
+                            controls
+                            playsInline
+                            className="w-full h-full object-cover bg-black"
+                          />
+                        ) : (
+                          <img
+                            src={item.url}
+                            alt={item.caption || 'Gallery Image'}
+                            className="w-full h-full object-cover"
+                          />
+                        )}
                         <span className="absolute top-2 left-2 px-2 py-0.5 rounded-full bg-slate-900/75 text-white text-[10px] font-bold uppercase">
-                          {item.source || 'image'}
+                          {isVideoItem(item) ? '🎬 video' : (item.source || 'image')}
                         </span>
                       </div>
                       <div className="p-3 space-y-2.5 bg-white">
@@ -6501,19 +6532,37 @@ function App() {
                 {(siteSettings.galleryImages || []).map((img) => (
                   <div
                     key={img.id}
-                    onClick={() => setLightboxImage(img)}
-                    className="bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-sm hover:shadow-xl transition-all group cursor-pointer"
+                    onClick={() => !isVideoItem(img) && setLightboxImage(img)}
+                    className={`bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-sm hover:shadow-xl transition-all group ${isVideoItem(img) ? '' : 'cursor-pointer'}`}
                   >
-                    <div className="h-56 bg-slate-100 overflow-hidden">
-                      <img
-                        src={img.url}
-                        alt={img.caption || 'Andromeda Gallery'}
-                        className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
-                      />
+                    <div className="h-56 bg-slate-100 overflow-hidden relative">
+                      {isVideoItem(img) ? (
+                        <video
+                          src={img.url}
+                          controls
+                          playsInline
+                          className="w-full h-full object-cover bg-black"
+                        />
+                      ) : (
+                        <img
+                          src={img.url}
+                          alt={img.caption || 'Andromeda Gallery'}
+                          className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
+                        />
+                      )}
                     </div>
                     {img.caption && (
-                      <div className="px-4 py-3 text-xs sm:text-sm font-bold text-slate-800 border-t border-slate-100">
-                        {img.caption}
+                      <div className="px-4 py-3 text-xs sm:text-sm font-bold text-slate-800 border-t border-slate-100 flex items-center justify-between gap-2">
+                        <span>{img.caption}</span>
+                        {isVideoItem(img) && (
+                          <button
+                            type="button"
+                            onClick={() => setLightboxImage(img)}
+                            className="text-[11px] font-black text-[#0B4DA2] hover:underline shrink-0"
+                          >
+                            Expand ↗
+                          </button>
+                        )}
                       </div>
                     )}
                   </div>
@@ -6540,11 +6589,21 @@ function App() {
               >
                 ✕
               </button>
-              <img
-                src={lightboxImage.url}
-                alt={lightboxImage.caption || 'Gallery Preview'}
-                className="w-full max-h-[75vh] object-contain bg-slate-950"
-              />
+              {isVideoItem(lightboxImage) ? (
+                <video
+                  src={lightboxImage.url}
+                  controls
+                  autoPlay
+                  playsInline
+                  className="w-full max-h-[75vh] bg-black"
+                />
+              ) : (
+                <img
+                  src={lightboxImage.url}
+                  alt={lightboxImage.caption || 'Gallery Preview'}
+                  className="w-full max-h-[75vh] object-contain bg-slate-950"
+                />
+              )}
               {lightboxImage.caption && (
                 <div className="px-5 py-3 text-sm font-bold text-slate-800 bg-white border-t border-slate-100">
                   {lightboxImage.caption}
@@ -7347,19 +7406,37 @@ function App() {
                   {(siteSettings.galleryImages || []).map((img) => (
                     <div
                       key={img.id}
-                      onClick={() => setLightboxImage(img)}
-                      className="bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-sm hover:shadow-lg transition-all group cursor-pointer"
+                      onClick={() => !isVideoItem(img) && setLightboxImage(img)}
+                      className={`bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-sm hover:shadow-lg transition-all group ${isVideoItem(img) ? '' : 'cursor-pointer'}`}
                     >
                       <div className="h-52 bg-slate-100 overflow-hidden">
-                        <img
-                          src={img.url}
-                          alt={img.caption || 'Andromeda Gallery'}
-                          className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
-                        />
+                        {isVideoItem(img) ? (
+                          <video
+                            src={img.url}
+                            controls
+                            playsInline
+                            className="w-full h-full object-cover bg-black"
+                          />
+                        ) : (
+                          <img
+                            src={img.url}
+                            alt={img.caption || 'Andromeda Gallery'}
+                            className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
+                          />
+                        )}
                       </div>
                       {img.caption && (
-                        <div className="px-4 py-2.5 text-xs sm:text-sm font-bold text-slate-800 border-t border-slate-100">
-                          {img.caption}
+                        <div className="px-4 py-2.5 text-xs sm:text-sm font-bold text-slate-800 border-t border-slate-100 flex items-center justify-between gap-2">
+                          <span>{img.caption}</span>
+                          {isVideoItem(img) && (
+                            <button
+                              type="button"
+                              onClick={() => setLightboxImage(img)}
+                              className="text-[11px] font-black text-[#0B4DA2] hover:underline shrink-0"
+                            >
+                              Expand ↗
+                            </button>
+                          )}
                         </div>
                       )}
                     </div>
