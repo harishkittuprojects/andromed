@@ -430,6 +430,23 @@ function compressImageToDataUrl(file, maxWidth = 1200, quality = 0.78) {
   });
 }
 
+function safeSaveSiteSettingsToLocalStorage(settings) {
+  try {
+    localStorage.setItem('andromeda_site_settings', JSON.stringify(settings));
+  } catch (e) {
+    // If localStorage 5MB quota is exceeded (e.g. from legacy data: URLs), cache only cloud/external URLs locally
+    try {
+      const compact = {
+        ...settings,
+        galleryImages: (settings.galleryImages || []).filter(item => item && item.url && !String(item.url).startsWith('data:'))
+      };
+      localStorage.setItem('andromeda_site_settings', JSON.stringify(compact));
+    } catch (e2) {
+      console.warn('localStorage quota notice:', e2);
+    }
+  }
+}
+
 // Default Site Settings (Total Header to Footer Content)
 const DEFAULT_SITE_SETTINGS = {
   // 1. Header & Contact Details
@@ -4109,7 +4126,7 @@ CREATE POLICY "Allow public update to site_settings" ON public.site_settings FOR
   const handleSaveCMS = async () => {
     onUpdateSiteSettings(cmsForm);
     try {
-      localStorage.setItem('andromeda_site_settings', JSON.stringify(cmsForm));
+      safeSaveSiteSettingsToLocalStorage(cmsForm);
       window.dispatchEvent(new CustomEvent('andromeda_settings_updated', { detail: cmsForm }));
       const bc = new BroadcastChannel('andromeda_settings_channel');
       bc.postMessage(cmsForm);
@@ -4139,7 +4156,7 @@ CREATE POLICY "Allow public update to site_settings" ON public.site_settings FOR
         const updated = { ...cmsForm, [targetField]: res.url };
         setCmsForm(updated);
         onUpdateSiteSettings(updated);
-        localStorage.setItem('andromeda_site_settings', JSON.stringify(updated));
+        safeSaveSiteSettingsToLocalStorage(updated);
         window.dispatchEvent(new CustomEvent('andromeda_settings_updated', { detail: updated }));
         setUploadStatus('Upload complete! Updated live on website.');
         showToast('Image uploaded & applied successfully!');
@@ -4200,7 +4217,7 @@ CREATE POLICY "Allow public update to site_settings" ON public.site_settings FOR
       const updated = { ...prev, [field]: value };
       if (onUpdateSiteSettings) onUpdateSiteSettings(updated);
       try {
-        localStorage.setItem('andromeda_site_settings', JSON.stringify(updated));
+        safeSaveSiteSettingsToLocalStorage(updated);
         window.dispatchEvent(new CustomEvent('andromeda_settings_updated', { detail: updated }));
       } catch(e) {}
       return updated;
@@ -4220,7 +4237,7 @@ CREATE POLICY "Allow public update to site_settings" ON public.site_settings FOR
     setCmsForm(updated);
     if (onUpdateSiteSettings) onUpdateSiteSettings(updated);
     try {
-      localStorage.setItem('andromeda_site_settings', JSON.stringify(updated));
+      safeSaveSiteSettingsToLocalStorage(updated);
       window.dispatchEvent(new CustomEvent('andromeda_settings_updated', { detail: updated }));
       const bc = new BroadcastChannel('andromeda_settings_channel');
       bc.postMessage(updated);
@@ -6085,7 +6102,7 @@ function App() {
         const { data, error } = await supabaseClient.from('site_settings').select('*').eq('id', 'main').single();
         if (!error && data && data.data) {
           setSiteSettings(prev => ({ ...DEFAULT_SITE_SETTINGS, ...prev, ...data.data }));
-          localStorage.setItem('andromeda_site_settings', JSON.stringify(data.data));
+          safeSaveSiteSettingsToLocalStorage(data.data);
         }
 
         const isSynced = localStorage.getItem('andromeda_charges_v3_synced') === 'true';
@@ -6129,7 +6146,7 @@ function App() {
   const handleUpdateSiteSettings = (newSettings) => {
     const merged = { ...DEFAULT_SITE_SETTINGS, ...newSettings };
     setSiteSettings(merged);
-    localStorage.setItem('andromeda_site_settings', JSON.stringify(merged));
+    safeSaveSiteSettingsToLocalStorage(merged);
   };
 
   const handleUpdateLoanRates = (newRates) => {
