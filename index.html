@@ -389,17 +389,16 @@ async function uploadToCloudinary(file, folder = 'andromeda_gallery') {
       };
     }
     console.warn('Cloudinary upload error:', data);
-    if (file.type && file.type.startsWith('video/')) {
-      return { success: false, error: (data && data.error && data.error.message) || 'Video upload failed.' };
-    }
-    // Fallback to compressed local DataURL only for images if Cloudinary request fails
-    return await compressImageToDataUrl(file);
+    return {
+      success: false,
+      error: (data && data.error && data.error.message) || 'Cloudinary upload failed.'
+    };
   } catch (err) {
-    console.warn('Cloudinary network fallback:', err);
-    if (file.type && file.type.startsWith('video/')) {
-      return { success: false, error: 'Video upload requires an internet connection.' };
-    }
-    return await compressImageToDataUrl(file);
+    console.warn('Cloudinary network error:', err);
+    return {
+      success: false,
+      error: err.message || 'Cloudinary upload failed. Please check your internet connection.'
+    };
   }
 }
 
@@ -4282,9 +4281,9 @@ CREATE POLICY "Allow public update to site_settings" ON public.site_settings FOR
         const nextGallery = [...uploadedItems, ...(cmsForm.galleryImages || [])];
         await persistSiteSettingsNow({ ...cmsForm, galleryImages: nextGallery });
         setGalleryCaption('');
-        showToast(`${uploadedItems.length} item(s) added to Gallery!`);
+        showToast(`${uploadedItems.length} item(s) uploaded to Cloudinary & added to Gallery!`);
       } else {
-        showToast('Failed to upload file(s).');
+        showToast('Cloudinary upload failed. Please check file size/format or network.');
       }
     } catch (err) {
       showToast('Gallery upload error: ' + err.message);
